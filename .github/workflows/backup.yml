@@ -8,6 +8,8 @@ on:
 jobs:
   backup:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -81,3 +83,20 @@ jobs:
           AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
           S3_BUCKET: ${{ vars.S3_BUCKET_NAME }}
         run: .github/scripts/s3_upload.sh > /dev/null 2>&1 || true
+
+      - name: Update Last Run Date
+        run: |
+          RUN_DATE="$(date -u +'%Y-%m-%d')"
+          if grep -q '^Last Run:' README.md; then
+            sed -i "s/^Last Run:.*/Last Run: ${RUN_DATE}/" README.md
+          else
+            printf '\nLast Run: %s\n' "$RUN_DATE" >> README.md
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md
+          if ! git diff --cached --quiet; then
+            git commit -m "Update last run date"
+            git push
+          fi
