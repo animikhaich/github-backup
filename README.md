@@ -1,106 +1,108 @@
-<h1 align="center">
-    <img src="https://github.com/cooperspencer/gickup/blob/main/gickup.png" style="width: 20%;" alt="logo">
-    <br/>
-    GICKUP
-</h1>
+# GitHub Account Mirroring & Backup
 
-<h4 align="center">
-    Backup your Git repositories with ease.
-</h4>
+![License](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)
+![CI Status](https://github.com/animikhaich/github-backup/actions/workflows/backup.yml/badge.svg)
 
+This repository contains a GitHub Action workflow that automatically mirrors your entire GitHub account (all repositories, branches, tags) to:
+1.  **GitLab**: For active mirroring.
+2.  **AWS S3**: For cold storage/archival (both as bare git repositories and as extracted source code).
 
-<p align="center">
-    <strong>
-        <a href="https://cooperspencer.github.io/gickup-documentation/" target="_blank">Website</a>
-        •
-        <a href="https://github.com/cooperspencer/gickup/">GitHub</a>
-        •
-        <a href="https://cooperspencer.github.io/gickup-documentation/" target="_blank">Docs</a>
-    </strong>
-</p>
+The workflow runs daily at midnight UTC (`0 0 */2 * *` in GitHub Actions) or can be triggered manually.
 
-<p align="center">
-    <a href="https://github.com/cooperspencer/gickup/actions/workflows/docker.yml">
-        <img alt="Build and Publish" src="https://github.com/cooperspencer/gickup/actions/workflows/docker.yml/badge.svg">
-    </a>
-</p>
+## Features
 
+-   **Comprehensive Backup:** Backs up all public and private repositories of the authenticated user.
+-   **Dual S3 Storage:**
+    -   **Full History:** Stores bare git repositories in `s3://bucket/git/`.
+    -   **Source Snapshot:** Stores the latest source code (files only) in `s3://bucket/source/` for easy browsing.
+-   **Incremental:** Uses efficient git fetching and S3 sync to only upload changes.
+-   **Secure:** All credentials are stored in GitHub Secrets.
+-   **High Performance:** Uses parallel processing to extract source code and upload to S3 concurrently.
+-   **Automated:** "Set-and-forget" daily schedule.
 
+## Prerequisites & Configuration
 
-## What is GICKUP?
-Gickup is a tool that allows you to clone/mirror repositories from one hoster to another.
-This is useful if you want to have a backup of your repositories on another hoster or to a local server.
+To use this backup system, you must configure the following **Secrets** and **Variables** in this repository's settings.
 
+### 1. GitHub Secrets
+Go to `Settings` -> `Secrets and variables` -> `Actions` -> `Secrets` -> `New repository secret`.
 
-### Supported Source and Destionations
-You can clone/mirror repositories from:
-- Github
-- Gitlab
-- Gitea
-- Gogs
-- Bitbucket
-- OneDev
-- Sourcehut
-- Any
+| Secret Name | Description |
+| :--- | :--- |
+| `GH_TOKEN` | GitHub Personal Access Token. Scopes: `repo` (full control), `read:org`. |
+| `GITLAB_TOKEN` | GitLab Personal Access Token. Scopes: `api`, `write_repository`. |
+| `AWS_ACCESS_KEY_ID` | AWS Access Key ID with `s3:ListBucket`, `s3:PutObject`, `s3:DeleteObject` permissions for the bucket. |
+| `AWS_SECRET_ACCESS_KEY` | AWS Secret Access Key. |
 
-You can clone/mirror repositories to:
-- Github
-- Gitlab
-- Gitea
-- Gogs
-- OneDev
-- Sourcehut
-- Local
-- S3
+### 2. GitHub Variables
+Go to `Settings` -> `Secrets and variables` -> `Actions` -> `Variables` -> `New repository variable`.
 
+| Variable Name | Description |
+| :--- | :--- |
+| `GITLAB_USER_OR_GROUP` | The GitLab username or group/namespace where repositories should be mirrored (e.g., `my-backup-group`). |
+| `S3_BUCKET_NAME` | The name of the AWS S3 bucket to sync to (e.g., `my-github-backup-vault`). |
+| `AWS_REGION` | (Optional) The AWS region where your S3 bucket is located (e.g., `us-east-1`, `eu-west-1`). Defaults to `us-east-1` if not set. |
 
-If your hoster is not listed, feel free to open an issue and I will add it.
+### 3. AWS S3 Setup
+Ensure your S3 bucket exists, is private, and that its region matches the value you configure in `AWS_REGION` (the example workflow defaults to `us-east-1`). The `AWS_ACCESS_KEY_ID` user must have permissions to write to this bucket.
 
+## Architecture
 
+1.  **Workflow Trigger:** Scheduled cron job (every 2 days) or manual dispatch.
+2.  **Environment:** Runs on `ubuntu-latest`.
+3.  **Tooling:**
+    -   **Gickup**: Mirrors repositories from GitHub to GitLab and a local staging directory.
+    -   **Custom Script**: `.github/scripts/s3_upload.sh` handles the S3 upload logic.
+4.  **Process:**
+    *   Authenticates with GitHub using `GH_TOKEN`.
+    *   Detects the GitHub username.
+    *   Mirrors all repositories to the specified GitLab namespace.
+    *   Mirrors all repositories to a local directory (bare format).
+    *   **Parallel S3 Sync & Extraction:**
+        *   Uploads the bare git repositories to `s3://bucket/git/`.
+        *   Concurrently extracts the source code (shallow clone) from the local backups.
+        *   Uploads the extracted source code to `s3://bucket/source/`.
 
-## How to make a configuration file
-[Here is an example](https://github.com/cooperspencer/gickup/blob/main/conf.example.yml)
+## Verification
 
-## How to run the binary version
-`./gickup path-to-conf.yml`
+-   **GitLab:** Check your GitLab group. You should see all your GitHub repositories mirrored there.
+-   **S3:** Browse your S3 bucket. You should see two main folders:
+    -   `git/`: Contains the bare git repositories (e.g., `repo-name.git`).
+    -   `source/`: Contains the readable source code folders (e.g., `repo-name`).
+        *   **Note:** Git LFS files (large binaries) are skipped during extraction to save space and avoid errors. They are stored as pointer files in the `source/` directory.
 
-## How to run the Docker image
+## Restoration
+
+You have two options for restoring from S3:
+
+### Option 1: Quick File Access (Source Code)
+If you just need to read a file or get the latest version of the code without git history:
 ```bash
-mkdir gickup
-wget https://raw.githubusercontent.com/cooperspencer/gickup/main/docker-compose.yml
-nano conf.yml # Make your config here
-docker-compose up
+# Download the specific file or directory
+aws s3 cp s3://your-bucket-name/source/repo-name/path/to/file .
+# OR sync the whole repo source
+aws s3 sync s3://your-bucket-name/source/repo-name ./repo-name
 ```
-## Compile the binary version
-`go build .`
 
-## Compile the Docker Image
+### Option 2: Full Repository Restoration (Git History)
+To restore the full repository with all history, branches, and tags:
 ```bash
-git clone https://github.com/cooperspencer/gickup.git
-cd gickup
-nano docker-compose.yml # Uncomment the Build
-nano conf.yml # Make your config here
-docker-compose build
-docker-compose up
+# Sync the bare repository from S3
+aws s3 sync s3://your-bucket-name/git/repo-name.git local-repo.git
+
+# Clone from the local bare repository
+git clone local-repo.git restored-repo
+
+# OR create a mirror clone to preserve all refs
+git clone --mirror local-repo.git restored-repo-mirror.git
 ```
 
-## Questions?
-If anything is unclear or you have a great idea for the project, feel free to open a discussion about it.
-https://github.com/cooperspencer/gickup/discussions
+## Support
 
-## Distribution Packages
-|Distribution|Package|Maintainer|
-|---|---|---|
-|Arch|[gickup](https://aur.archlinux.org/packages/gickup/)|[me](https://github.com/cooperspencer)|
-|Homebrew|[gickup](https://formulae.brew.sh/formula/gickup#default)||
-|Fedora|[gickup](https://copr.fedorainfracloud.org/coprs/frostyx/gickup/)|[FrostyX](https://github.com/FrostyX)|
+For support, please contact: `animikhaich@gmail.com`
 
-## Issues
-The mirroring to Gitlab doesn't work, or at least I can't test it properly because I have no access to a Gitlab EE instance.
+## License
 
-## Future Ideas
-- Additional VCS
-  - [GitBucket](https://gitbucket.github.io/)
-- Add minio as a destination
+This project is licensed under the GNU Affero General Public License v3.0 - see the [LICENSE](LICENSE) file for details.
 
-Last Run: 2026-12-02
+Copyright (C) 2026 Animikh Aich
