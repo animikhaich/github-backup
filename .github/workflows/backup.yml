@@ -33,7 +33,8 @@ jobs:
           wget -q "${GICKUP_URL}"
           echo "${GICKUP_SHA256}  ${GICKUP_TARBALL}" | sha256sum -c -
 
-          tar -xzf "${GICKUP_TARBALL}"
+          # Extract only the binary to avoid overwriting the repository's README and LICENSE.
+          tar -xzf "${GICKUP_TARBALL}" gickup
           chmod +x gickup
           ./gickup --version
 
